@@ -1,0 +1,28 @@
+{
+  "name": "uniswap-v2-clone",
+  "version": "1.0.0",
+  "description": "A minimal but functional Uniswap V2 clone for local development",
+  "main": "index.js",
+  "scripts": {
+    "test": "hardhat test",
+    "compile": "hardhat compile",
+    "node": "hardhat node",
+    "deploy": "hardhat run scripts/1-deploy-core.js --network localhost",
+    "deploy-tokens": "hardhat run scripts/2-deploy-tokens.js --network localhost",
+    "add-liquidity": "hardhat run scripts/3-add-liquidity.js --network localhost",
+    "swap-single": "hardhat run scripts/4-swap-single.js --network localhost",
+    "swap-multi": "hardhat run scripts/5-swap-multi.js --network localhost",
+    "full-demo": "npm run deploy && npm run deploy-tokens && npm run add-liquidity && npm run swap-single && npm run swap-multi"
+  },
+  "keywords": ["uniswap", "dex", "hardhat", "ethereum", "defi"],
+  "author": "",
+  "license": "MIT",
+  "devDependencies": {
+    "@nomicfoundation/hardhat-toolbox": "^4.0.0",
+    "hardhat": "^2.19.0"
+  },
+  "dependencies": {
+    "@openzeppelin/contracts": "^4.9.0",
+    "ethers": "^6.0.0"
+  }
+}
