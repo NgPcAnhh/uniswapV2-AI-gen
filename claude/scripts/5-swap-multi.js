@@ -1,221 +1,245 @@
 const { ethers } = require("hardhat");
 const fs = require("fs");
 
-async function main() {
-    console.log("🔄🔄 Performing Multi-Hop Swap (TKA → TKB → TKC)...\n");
+const START_SYMBOL = "TKA";
+const TARGET_SYMBOL = "TKE";
+const INPUT_AMOUNT = "2000";
+const SLIPPAGE_PERCENT = 3n;
 
-    // Load deployments
+function buildGraph(pools) {
+    const graph = {};
+    for (const [key, data] of Object.entries(pools)) {
+        const symbols = data?.tokenSymbols ?? key.split("-");
+        if (!symbols || symbols.length !== 2) continue;
+        const [a, b] = symbols;
+        if (!graph[a]) graph[a] = new Set();
+        if (!graph[b]) graph[b] = new Set();
+        graph[a].add(b);
+        graph[b].add(a);
+    }
+    return graph;
+}
+
+function findAllPaths(graph, start, target, maxDepth) {
+    const results = [];
+    const visited = new Set([start]);
+
+    function dfs(current, path) {
+        if (path.length > maxDepth) return;
+        if (current === target && path.length > 1) {
+            results.push([...path]);
+            return;
+        }
+        for (const neighbor of graph[current] || []) {
+            if (visited.has(neighbor)) continue;
+            visited.add(neighbor);
+            path.push(neighbor);
+            dfs(neighbor, path);
+            path.pop();
+            visited.delete(neighbor);
+        }
+    }
+
+    dfs(start, [start]);
+    return results;
+}
+
+function findPoolEntry(pools, tokenA, tokenB) {
+    return pools[`${tokenA}-${tokenB}`] || pools[`${tokenB}-${tokenA}`];
+}
+
+function formatRoute(symbols) {
+    return symbols.join(" → ");
+}
+
+async function getPoolSnapshot(pairAddress, deployments, symbolA, symbolB) {
+    const pair = await ethers.getContractAt("UniswapV2Pair", pairAddress);
+    const [reserve0, reserve1] = await pair.getReserves();
+    const token0 = await pair.token0();
+    const token1 = await pair.token1();
+
+    const addrA = deployments.tokens[symbolA].toLowerCase();
+    const token0Symbol = token0.toLowerCase() === addrA ? symbolA : symbolB;
+    const token1Symbol = token0Symbol === symbolA ? symbolB : symbolA;
+
+    return {
+        pair,
+        token0,
+        token1,
+        token0Symbol,
+        token1Symbol,
+        reserve0,
+        reserve1,
+        formatted: {
+            [token0Symbol]: ethers.formatEther(reserve0),
+            [token1Symbol]: ethers.formatEther(reserve1)
+        }
+    };
+}
+
+async function main() {
+    console.log("🔄🔄 Dynamic Multi-Hop Swap (Best Route Finder)\n");
+
     if (!fs.existsSync("deployments.json")) {
-        console.error("❌ deployments.json not found. Please run previous scripts first!");
+        console.error("❌ deployments.json not found. Please run deploy scripts first!");
         process.exit(1);
     }
 
     const deployments = JSON.parse(fs.readFileSync("deployments.json", "utf8"));
     const [deployer, user1, user2] = await ethers.getSigners();
-    
-    // Use user2 for multi-hop swapping
     const swapper = user2;
+
     console.log("Swapper address:", swapper.address);
 
-    // Get contract instances
     const router = await ethers.getContractAt("UniswapV2Router02", deployments.contracts.UniswapV2Router02);
-    const tokenA = await ethers.getContractAt("TestToken", deployments.tokens.TKA);
-    const tokenB = await ethers.getContractAt("TestToken", deployments.tokens.TKB);
-    const tokenC = await ethers.getContractAt("TestToken", deployments.tokens.TKC);
 
-    // Check initial balances
-    console.log("📊 Initial Balances:");
-    const initialTKA = await tokenA.balanceOf(swapper.address);
-    const initialTKB = await tokenB.balanceOf(swapper.address);
-    const initialTKC = await tokenC.balanceOf(swapper.address);
-    
-    console.log(`  TKA: ${ethers.formatEther(initialTKA)}`);
-    console.log(`  TKB: ${ethers.formatEther(initialTKB)}`);
-    console.log(`  TKC: ${ethers.formatEther(initialTKC)}`);
-
-    // Multi-hop swap parameters
-    const amountIn = ethers.parseEther("2000"); // Swap 2000 TKA
-    const path = [
-        deployments.tokens.TKA, // Start with TKA
-        deployments.tokens.TKB, // Go through TKB (intermediate)
-        deployments.tokens.TKC  // End with TKC
-    ];
-    const deadline = Math.floor(Date.now() / 1000) + 60 * 20; // 20 minutes
-
-    console.log(`\n🔍 Multi-Hop Swap Details:`);
-    console.log(`  Amount In: ${ethers.formatEther(amountIn)} TKA`);
-    console.log(`  Path: TKA → TKB → TKC`);
-    console.log(`  Hops: 2 (through ${path.length - 1} intermediate pools)`);
-
-    // Check if user has enough tokens
-    if (initialTKA < amountIn) {
-        console.log("\n💰 User doesn't have enough TKA, minting more...");
-        await tokenA.mint(swapper.address, amountIn * 2n);
-        const newBalance = await tokenA.balanceOf(swapper.address);
-        console.log(`✅ Minted tokens. New TKA balance: ${ethers.formatEther(newBalance)}`);
+    const tokenSymbols = Object.keys(deployments.tokens || {});
+    if (!tokenSymbols.includes(START_SYMBOL) || !tokenSymbols.includes(TARGET_SYMBOL)) {
+        console.error(`❌ Missing required tokens (${START_SYMBOL}, ${TARGET_SYMBOL}) in deployments.json.`);
+        process.exit(1);
     }
 
-    // Get expected output amounts for each step
-    console.log("\n📈 Calculating multi-hop route...");
-    const amounts = await router.getAmountsOut(amountIn, path);
-    
-    console.log("  Expected amounts at each step:");
-    console.log(`    Start: ${ethers.formatEther(amounts[0])} TKA`);
-    console.log(`    After hop 1: ${ethers.formatEther(amounts[1])} TKB`);
-    console.log(`    Final output: ${ethers.formatEther(amounts[2])} TKC`);
+    const tokenContracts = {};
+    for (const symbol of tokenSymbols) {
+        tokenContracts[symbol] = await ethers.getContractAt("TestToken", deployments.tokens[symbol]);
+    }
 
-    const expectedFinalOut = amounts[amounts.length - 1];
-    
-    // Calculate individual hop rates
-    const hop1Rate = Number(ethers.formatEther(amounts[1])) / Number(ethers.formatEther(amounts[0]));
-    const hop2Rate = Number(ethers.formatEther(amounts[2])) / Number(ethers.formatEther(amounts[1]));
-    const overallRate = Number(ethers.formatEther(amounts[2])) / Number(ethers.formatEther(amounts[0]));
-    
-    console.log("  Exchange rates:");
-    console.log(`    TKA → TKB: 1 TKA = ${hop1Rate.toFixed(6)} TKB`);
-    console.log(`    TKB → TKC: 1 TKB = ${hop2Rate.toFixed(6)} TKC`);
-    console.log(`    Overall: 1 TKA = ${overallRate.toFixed(6)} TKC`);
+    console.log("\n📊 Initial Balances:");
+    const initialBalances = {};
+    for (const symbol of [START_SYMBOL, TARGET_SYMBOL]) {
+        const balance = await tokenContracts[symbol].balanceOf(swapper.address);
+        initialBalances[symbol] = balance;
+        console.log(`  ${symbol}: ${ethers.formatEther(balance)}`);
+    }
 
-    // Set minimum output (with 3% slippage tolerance for multi-hop)
-    const minAmountOut = expectedFinalOut * 97n / 100n;
-    console.log(`  Minimum TKC out (3% slippage): ${ethers.formatEther(minAmountOut)}`);
+    const amountIn = ethers.parseEther(INPUT_AMOUNT);
+    let startBalanceBefore = initialBalances[START_SYMBOL];
+    if (startBalanceBefore < amountIn) {
+        console.log(`\n💰 ${START_SYMBOL} balance insufficient. Minting extra tokens for swapper...`);
+        await tokenContracts[START_SYMBOL].mint(swapper.address, amountIn * 2n);
+        startBalanceBefore = await tokenContracts[START_SYMBOL].balanceOf(swapper.address);
+        initialBalances[START_SYMBOL] = startBalanceBefore;
+        console.log(`✅ New ${START_SYMBOL} balance: ${ethers.formatEther(startBalanceBefore)}`);
+    }
 
-    // Check pool states before swap
-    console.log("\n📊 Pool States Before Swap:");
-    
-    // TKA-TKB Pool
-    const pairAB = await ethers.getContractAt("UniswapV2Pair", deployments.pools["TKA-TKB"].pairAddress);
-    const reservesAB = await pairAB.getReserves();
-    const token0AB = await pairAB.token0();
-    
-    console.log("  TKA-TKB Pool:");
-    console.log(`    ${token0AB === deployments.tokens.TKA ? 'TKA' : 'TKB'}: ${ethers.formatEther(reservesAB[0])}`);
-    console.log(`    ${token0AB === deployments.tokens.TKA ? 'TKB' : 'TKA'}: ${ethers.formatEther(reservesAB[1])}`);
+    const graph = buildGraph(deployments.pools || {});
+    if (!graph[START_SYMBOL] || !graph[TARGET_SYMBOL]) {
+        console.error("❌ Graph missing start or target token connectivity. Please ensure pools are created.");
+        process.exit(1);
+    }
 
-    // TKB-TKC Pool  
-    const pairBC = await ethers.getContractAt("UniswapV2Pair", deployments.pools["TKB-TKC"].pairAddress);
-    const reservesBC = await pairBC.getReserves();
-    const token0BC = await pairBC.token0();
-    
-    console.log("  TKB-TKC Pool:");
-    console.log(`    ${token0BC === deployments.tokens.TKB ? 'TKB' : 'TKC'}: ${ethers.formatEther(reservesBC[0])}`);
-    console.log(`    ${token0BC === deployments.tokens.TKB ? 'TKC' : 'TKB'}: ${ethers.formatEther(reservesBC[1])}`);
+    const candidatePaths = findAllPaths(graph, START_SYMBOL, TARGET_SYMBOL, tokenSymbols.length);
+    if (candidatePaths.length === 0) {
+        console.error(`❌ No available route found from ${START_SYMBOL} to ${TARGET_SYMBOL}.`);
+        process.exit(1);
+    }
 
-    // Approve tokens
-    console.log("\n🔑 Approving tokens for Router...");
+    console.log(`\n🧭 Found ${candidatePaths.length} candidate route(s) from ${START_SYMBOL} to ${TARGET_SYMBOL}:`);
+
+    const routeEvaluations = [];
+    for (const symbolsPath of candidatePaths) {
+        const addressPath = symbolsPath.map((symbol) => deployments.tokens[symbol]);
+        let amounts;
+        try {
+            amounts = await router.getAmountsOut(amountIn, addressPath);
+        } catch (error) {
+            console.log(`  ⚠️  Route ${formatRoute(symbolsPath)} failed to quote: ${error.reason || error.message}`);
+            continue;
+        }
+        const finalOut = amounts[amounts.length - 1];
+        routeEvaluations.push({ symbolsPath, addressPath, amounts, finalOut });
+        console.log(`  • ${formatRoute(symbolsPath)} → Expected ${ethers.formatEther(finalOut)} ${TARGET_SYMBOL}`);
+    }
+
+    if (routeEvaluations.length === 0) {
+        console.error("❌ All candidate routes failed to produce a quote. Aborting swap.");
+        process.exit(1);
+    }
+
+    routeEvaluations.sort((a, b) => (b.finalOut > a.finalOut ? 1 : b.finalOut < a.finalOut ? -1 : 0));
+    const bestRoute = routeEvaluations[0];
+
+    console.log("\n🏆 Best route selected:");
+    console.log(`  Path: ${formatRoute(bestRoute.symbolsPath)}`);
+    console.log(`  Expected output: ${ethers.formatEther(bestRoute.finalOut)} ${TARGET_SYMBOL}`);
+
+    const intermediateBreakdown = bestRoute.amounts.map((amt, idx) => ({
+        symbol: bestRoute.symbolsPath[idx],
+        amount: ethers.formatEther(amt)
+    }));
+
+    console.log("  Amounts along the route:");
+    intermediateBreakdown.forEach((step, idx) => {
+        const label = idx === intermediateBreakdown.length - 1 ? "Final" : `After hop ${idx}`;
+        console.log(`    ${label}: ${step.amount} ${step.symbol}`);
+    });
+
+    const minAmountOut = (bestRoute.finalOut * (100n - SLIPPAGE_PERCENT)) / 100n;
+    console.log(`  Minimum acceptable output (slippage ${SLIPPAGE_PERCENT}%): ${ethers.formatEther(minAmountOut)} ${TARGET_SYMBOL}`);
+
+    console.log("\n📊 Pool snapshots before swap:");
+    const edgeInfo = [];
+    for (let i = 0; i < bestRoute.symbolsPath.length - 1; i++) {
+        const fromSymbol = bestRoute.symbolsPath[i];
+        const toSymbol = bestRoute.symbolsPath[i + 1];
+        const poolEntry = findPoolEntry(deployments.pools, fromSymbol, toSymbol);
+        if (!poolEntry) {
+            console.error(`❌ Missing pool data for ${fromSymbol}-${toSymbol}.`);
+            process.exit(1);
+        }
+        const snapshot = await getPoolSnapshot(poolEntry.pairAddress, deployments, fromSymbol, toSymbol);
+        console.log(`  ${fromSymbol}-${toSymbol}: ${JSON.stringify(snapshot.formatted)}`);
+        edgeInfo.push({ fromSymbol, toSymbol, poolEntry, before: snapshot });
+    }
+
+    console.log("\n🔑 Approving router for swap...");
     const routerAddress = await router.getAddress();
-    await tokenA.connect(swapper).approve(routerAddress, amountIn);
-    console.log("✅ TKA approved for Router");
+    await tokenContracts[START_SYMBOL].connect(swapper).approve(routerAddress, amountIn);
+    console.log(`✅ Approved ${ethers.formatEther(amountIn)} ${START_SYMBOL} for router`);
 
-    // Perform the multi-hop swap
-    console.log("\n🔄🔄 Executing multi-hop swap...");
-    console.log("  This will perform 2 swaps in sequence:");
-    console.log("  1. TKA → TKB in TKA-TKB pool");
-    console.log("  2. TKB → TKC in TKB-TKC pool");
-    
-    const swapTx = await router.connect(swapper).swapExactTokensForTokens(
-        amountIn,
-        minAmountOut,
-        path,
-        swapper.address,
-        deadline
-    );
-    
+    console.log("\n🔄🔄 Executing best-route swap...");
+    const deadline = Math.floor(Date.now() / 1000) + 60 * 20;
+    const swapTx = await router
+        .connect(swapper)
+        .swapExactTokensForTokens(amountIn, minAmountOut, bestRoute.addressPath, swapper.address, deadline);
+
     console.log("⏳ Waiting for transaction confirmation...");
     const receipt = await swapTx.wait();
-    console.log("✅ Multi-hop swap completed! TX:", receipt.hash);
-
-    // Check gas used (multi-hop should use more gas)
+    console.log("✅ Swap completed! TX:", receipt.hash);
     console.log(`⛽ Gas used: ${receipt.gasUsed.toString()}`);
 
-    // Check final balances
-    console.log("\n📊 Final Balances:");
-    const finalTKA = await tokenA.balanceOf(swapper.address);
-    const finalTKB = await tokenB.balanceOf(swapper.address);
-    const finalTKC = await tokenC.balanceOf(swapper.address);
-    
-    console.log(`  TKA: ${ethers.formatEther(finalTKA)}`);
-    console.log(`  TKB: ${ethers.formatEther(finalTKB)}`);
-    console.log(`  TKC: ${ethers.formatEther(finalTKC)}`);
+    const finalStartBalance = await tokenContracts[START_SYMBOL].balanceOf(swapper.address);
+    const finalTargetBalance = await tokenContracts[TARGET_SYMBOL].balanceOf(swapper.address);
 
-    // Calculate changes
-    const tkaSpent = initialTKA - finalTKA;
-    const tkbChange = finalTKB - initialTKB; // Should be ~0 (intermediate token)
-    const tkcReceived = finalTKC - initialTKC;
-    
-    console.log("\n📈 Multi-Hop Swap Results:");
-    console.log(`  TKA spent: ${ethers.formatEther(tkaSpent)}`);
-    console.log(`  TKB net change: ${ethers.formatEther(tkbChange)} (should be ~0)`);
-    console.log(`  TKC received: ${ethers.formatEther(tkcReceived)}`);
-    console.log(`  Overall rate: 1 TKA = ${(Number(ethers.formatEther(tkcReceived)) / Number(ethers.formatEther(tkaSpent))).toFixed(6)} TKC`);
+    const startSpent = startBalanceBefore - finalStartBalance;
+    const targetReceived = finalTargetBalance - initialBalances[TARGET_SYMBOL];
 
-    // Compare with expected
-    const difference = tkcReceived - expectedFinalOut;
-    console.log(`  Difference from expected: ${ethers.formatEther(difference)} TKC`);
-    
-    if (difference >= 0) {
-        console.log("  ✅ Received expected amount or more");
-    } else {
-        console.log("  ⚠️  Received less than expected (normal due to price impact)");
+    console.log("\n📈 Swap outcome:");
+    console.log(`  ${START_SYMBOL} spent: ${ethers.formatEther(startSpent)}`);
+    console.log(`  ${TARGET_SYMBOL} received: ${ethers.formatEther(targetReceived)}`);
+
+    console.log("\n📊 Pool snapshots after swap:");
+    for (const edge of edgeInfo) {
+        const afterSnapshot = await getPoolSnapshot(edge.poolEntry.pairAddress, deployments, edge.fromSymbol, edge.toSymbol);
+        console.log(`  ${edge.fromSymbol}-${edge.toSymbol}: ${JSON.stringify(afterSnapshot.formatted)}`);
+        edge.after = afterSnapshot;
     }
 
-    // Check updated pool reserves
-    console.log("\n📊 Updated Pool States After Swap:");
-    
-    const newReservesAB = await pairAB.getReserves();
-    console.log("  TKA-TKB Pool:");
-    console.log(`    ${token0AB === deployments.tokens.TKA ? 'TKA' : 'TKB'}: ${ethers.formatEther(newReservesAB[0])}`);
-    console.log(`    ${token0AB === deployments.tokens.TKA ? 'TKB' : 'TKA'}: ${ethers.formatEther(newReservesAB[1])}`);
-    
-    const newReservesBC = await pairBC.getReserves();
-    console.log("  TKB-TKC Pool:");
-    console.log(`    ${token0BC === deployments.tokens.TKB ? 'TKB' : 'TKC'}: ${ethers.formatEther(newReservesBC[0])}`);
-    console.log(`    ${token0BC === deployments.tokens.TKB ? 'TKC' : 'TKB'}: ${ethers.formatEther(newReservesBC[1])}`);
-
-    // Calculate price impact for each hop
-    const reserveTKA = token0AB === deployments.tokens.TKA ? reservesAB[0] : reservesAB[1];
-    const reserveTKB_pool1 = token0AB === deployments.tokens.TKA ? reservesAB[1] : reservesAB[0];
-    const reserveTKB_pool2 = token0BC === deployments.tokens.TKB ? reservesBC[0] : reservesBC[1];
-    
-    const priceImpactHop1 = (Number(ethers.formatEther(tkaSpent)) / Number(ethers.formatEther(reserveTKA))) * 100;
-    const intermediateTKB = amounts[1];
-    const priceImpactHop2 = (Number(ethers.formatEther(intermediateTKB)) / Number(ethers.formatEther(reserveTKB_pool2))) * 100;
-    
-    console.log("\n📉 Price Impact Analysis:");
-    console.log(`  Hop 1 (TKA→TKB): ${priceImpactHop1.toFixed(4)}%`);
-    console.log(`  Hop 2 (TKB→TKC): ${priceImpactHop2.toFixed(4)}%`);
-    console.log(`  Combined impact: ~${(priceImpactHop1 + priceImpactHop2).toFixed(4)}%`);
-
-    console.log("\n🎉 Multi-hop swap completed successfully!");
-    
-    // Log comprehensive swap summary
-    const swapSummary = {
-        type: "multi-hop",
-        path: ["TKA", "TKB", "TKC"],
-        hops: 2,
-        amountIn: ethers.formatEther(amountIn),
-        intermediateAmounts: amounts.map(amt => ethers.formatEther(amt)),
-        finalAmountOut: ethers.formatEther(tkcReceived),
-        exchangeRates: {
-            hop1: `1 TKA = ${hop1Rate.toFixed(6)} TKB`,
-            hop2: `1 TKB = ${hop2Rate.toFixed(6)} TKC`, 
-            overall: `1 TKA = ${overallRate.toFixed(6)} TKC`
-        },
-        priceImpact: {
-            hop1: `${priceImpactHop1.toFixed(4)}%`,
-            hop2: `${priceImpactHop2.toFixed(4)}%`,
-            combined: `${(priceImpactHop1 + priceImpactHop2).toFixed(4)}%`
+    console.log("\n� Route summary:");
+    console.log(JSON.stringify({
+        path: bestRoute.symbolsPath,
+        expectedOutput: ethers.formatEther(bestRoute.finalOut),
+        minOutput: ethers.formatEther(minAmountOut),
+        actual: {
+            spent: ethers.formatEther(startSpent),
+            received: ethers.formatEther(targetReceived)
         },
         txHash: receipt.hash,
         gasUsed: receipt.gasUsed.toString(),
         timestamp: new Date().toISOString()
-    };
+    }, null, 2));
 
-    console.log("\n📋 Multi-Hop Swap Summary:");
-    console.log(JSON.stringify(swapSummary, null, 2));
-    
-    console.log("\n✨ All demos completed successfully!");
-    console.log("🎯 Your Uniswap V2 clone is fully functional!");
+    console.log("\n✨ Multi-hop swap with optimal routing completed successfully!");
 }
 
 main()

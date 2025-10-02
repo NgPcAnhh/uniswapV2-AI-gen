@@ -21,11 +21,20 @@ async function main() {
     const tokens = [
         { name: "Token A", symbol: "TKA", supply: "1000000" }, // 1M tokens
         { name: "Token B", symbol: "TKB", supply: "1000000" }, // 1M tokens
-        { name: "Token C", symbol: "TKC", supply: "1000000" }  // 1M tokens
+        { name: "Token C", symbol: "TKC", supply: "1000000" }, // 1M tokens
+        { name: "Token D", symbol: "TKD", supply: "1000000" }, // 1M tokens
+        { name: "Token E", symbol: "TKE", supply: "1000000" }  // 1M tokens
     ];
 
     const deployedTokens = {};
     const TestToken = await ethers.getContractFactory("TestToken");
+    
+    // Add multiple dummy deployments to shift contract addresses and avoid conflicts
+    for (let i = 0; i < 5; i++) {
+        const dummyToken = await TestToken.deploy(`Dummy${i}`, `DUMMY${i}`, ethers.parseEther("1"));
+        await dummyToken.waitForDeployment();
+        console.log(`🗑️ Dummy${i} token deployed:`, await dummyToken.getAddress());
+    }
 
     for (const tokenConfig of tokens) {
         console.log(`\n📦 Deploying ${tokenConfig.name} (${tokenConfig.symbol})...`);

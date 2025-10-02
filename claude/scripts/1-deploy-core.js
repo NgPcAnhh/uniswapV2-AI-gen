@@ -34,7 +34,7 @@ async function main() {
 
     // Save deployment addresses
     const deployments = {
-        network: "localhost",
+        network: "hardhat",
         chainId: 31337,
         contracts: {
             WETH9: wethAddress,

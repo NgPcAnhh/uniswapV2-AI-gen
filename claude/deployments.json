@@ -1,0 +1,91 @@
+{
+  "network": "hardhat",
+  "chainId": 31337,
+  "contracts": {
+    "WETH9": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+    "UniswapV2Factory": "0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512",
+    "UniswapV2Router02": "0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0"
+  },
+  "deployer": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
+  "deployedAt": "2025-10-02T10:02:03.969Z",
+  "tokens": {
+    "TKA": "0x2279B7A0a67DB372996a5FaB50D91eAA73d2eBe6",
+    "TKB": "0xB7f8BC63BbcaD18155201308C8f3540b07f84F5e",
+    "TKC": "0x9A676e781A523b5d0C0e43731313A708CB607508",
+    "TKD": "0x9A9f2CCfdE556A7E9Ff0848998Aa4a0CFD8863AE",
+    "TKE": "0xc6e7DF5E7b4f2A278906862b61205850344D4e7d"
+  },
+  "users": {
+    "deployer": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
+    "user1": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+    "user2": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"
+  },
+  "pools": {
+    "TKA-TKB": {
+      "pairAddress": "0x9Ed9d746fF862814Df339f9a8733D9739677d789",
+      "tokenSymbols": [
+        "TKA",
+        "TKB"
+      ],
+      "token0": "0x2279B7A0a67DB372996a5FaB50D91eAA73d2eBe6",
+      "token1": "0xB7f8BC63BbcaD18155201308C8f3540b07f84F5e",
+      "reserves0": "50000.0",
+      "reserves1": "25000.0"
+    },
+    "TKA-TKC": {
+      "pairAddress": "0x1D8f2e0577CBBFd499A46980AFDAA6cC4330b1d3",
+      "tokenSymbols": [
+        "TKA",
+        "TKC"
+      ],
+      "token0": "0x2279B7A0a67DB372996a5FaB50D91eAA73d2eBe6",
+      "token1": "0x9A676e781A523b5d0C0e43731313A708CB607508",
+      "reserves0": "40000.0",
+      "reserves1": "65000.0"
+    },
+    "TKB-TKD": {
+      "pairAddress": "0x1EF4D301Fbc408123E28a92c0aD4CdF5A6febC5F",
+      "tokenSymbols": [
+        "TKB",
+        "TKD"
+      ],
+      "token0": "0x9A9f2CCfdE556A7E9Ff0848998Aa4a0CFD8863AE",
+      "token1": "0xB7f8BC63BbcaD18155201308C8f3540b07f84F5e",
+      "reserves0": "20000.0",
+      "reserves1": "35000.0"
+    },
+    "TKC-TKD": {
+      "pairAddress": "0x2B6cA7C84e28245a7Cf6fE7fEFE45F567d62fa58",
+      "tokenSymbols": [
+        "TKC",
+        "TKD"
+      ],
+      "token0": "0x9A676e781A523b5d0C0e43731313A708CB607508",
+      "token1": "0x9A9f2CCfdE556A7E9Ff0848998Aa4a0CFD8863AE",
+      "reserves0": "45000.0",
+      "reserves1": "15000.0"
+    },
+    "TKD-TKE": {
+      "pairAddress": "0xA680Fe3796595389a14C322eDCc5281b8e0Ac10b",
+      "tokenSymbols": [
+        "TKD",
+        "TKE"
+      ],
+      "token0": "0x9A9f2CCfdE556A7E9Ff0848998Aa4a0CFD8863AE",
+      "token1": "0xc6e7DF5E7b4f2A278906862b61205850344D4e7d",
+      "reserves0": "28000.0",
+      "reserves1": "50000.0"
+    },
+    "TKB-TKE": {
+      "pairAddress": "0x43B09a7353B98E7beA3cD5aabDdA999da8c4eDba",
+      "tokenSymbols": [
+        "TKB",
+        "TKE"
+      ],
+      "token0": "0xB7f8BC63BbcaD18155201308C8f3540b07f84F5e",
+      "token1": "0xc6e7DF5E7b4f2A278906862b61205850344D4e7d",
+      "reserves0": "22000.0",
+      "reserves1": "42000.0"
+    }
+  }
+}
